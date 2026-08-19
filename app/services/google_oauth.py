@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.core.security import create_access_token
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -23,11 +24,17 @@ def _google_client_secret() -> str | None:
     return os.getenv("GOOGLE_CLIENT_SECRET")
 
 
-def build_authorization_url(user_email: str) -> str:
-    logger.info("Building Google authorization URL for user=%s", user_email)
+def build_authorization_url(user_id: int) -> str:
+    logger.info("Building Google authorization URL for user_id=%s", user_id)
+    
+    state_token = create_access_token(
+        data={"sub": str(user_id), "purpose": "oauth_state"},
+        expires_delta=timedelta(minutes=5)
+    )
+
     if _dry_run_enabled():
         logger.info("Google OAuth dry-run mode enabled")
-        return "https://accounts.google.com/o/oauth2/v2/auth?client_id=dry-run&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&state=" + user_email
+        return "https://accounts.google.com/o/oauth2/v2/auth?client_id=dry-run&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcalendar.events&state=" + state_token
 
     client_id = _google_client_id()
     if not client_id:
@@ -53,7 +60,7 @@ def build_authorization_url(user_email: str) -> str:
         "scope": scopes,
         "access_type": "offline",
         "prompt": "consent",
-        "state": user_email,
+        "state": state_token,
     }
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode(params)
 

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.core.dependencies import get_current_user
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, decode_token, verify_password
 from app.crud.user import create_user, get_user_by_email
 from app.database import get_db
 from app.models.user import User
@@ -77,13 +77,13 @@ def get_me(current_user: User = Depends(get_current_user)) -> User:
 
 @router.get("/google/login")
 def google_login(current_user: User = Depends(get_current_user)) -> dict[str, str]:
-    logger.info("Google login requested for user=%s", current_user.email)
-    if not current_user.email:
-        logger.warning("Google login requested without a valid user email")
-        raise HTTPException(status_code=400, detail="User email is required")
+    logger.info("Google login requested for user_id=%s", current_user.id)
+    if not current_user.id:
+        logger.warning("Google login requested without a valid user id")
+        raise HTTPException(status_code=400, detail="User id is required")
 
     try:
-        authorization_url = build_authorization_url(current_user.email)
+        authorization_url = build_authorization_url(current_user.id)
     except RuntimeError as exc:
         logger.exception("Failed to build Google authorization URL")
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -91,13 +91,13 @@ def google_login(current_user: User = Depends(get_current_user)) -> dict[str, st
         logger.exception("Unexpected error while building Google authorization URL")
         raise HTTPException(status_code=500, detail="Failed to initiate Google login") from None
 
-    logger.info("Google authorization URL created for user=%s", current_user.email)
+    logger.info("Google authorization URL created for user_id=%s", current_user.id)
     return {"authorization_url": authorization_url}
 
 
 @router.get("/google/callback")
 def google_callback(code: str | None = None, state: str | None = None, db: Session = Depends(get_db)) -> dict[str, str]:
-    logger.info("Google callback received with code=%s state=%s", bool(code), state)
+    logger.info("Google callback received with code=%s state=%s", bool(code), bool(state))
     if not code:
         logger.warning("Google callback missing authorization code")
         raise HTTPException(status_code=400, detail="Missing authorization code")
@@ -105,14 +105,31 @@ def google_callback(code: str | None = None, state: str | None = None, db: Sessi
         logger.warning("Google callback missing state")
         raise HTTPException(status_code=400, detail="Missing state")
 
+    payload = decode_token(state)
+    if not payload:
+        logger.warning("Google callback received invalid or expired state")
+        raise HTTPException(status_code=400, detail="Invalid or expired state token")
+    if payload.get("purpose") != "oauth_state":
+        logger.warning("Google callback state token has wrong purpose")
+        raise HTTPException(status_code=400, detail="Invalid state token purpose")
+    
+    user_id_str = payload.get("sub")
+    if not user_id_str:
+        logger.warning("Google callback state token missing sub")
+        raise HTTPException(status_code=400, detail="State token missing user identifier")
+
     try:
-        user = db.query(User).filter(User.email == state).first()
+        user_id = int(user_id_str)
+        user = db.query(User).filter(User.id == user_id).first()
+    except (ValueError, TypeError):
+        logger.warning("Google callback state token has invalid user ID type")
+        raise HTTPException(status_code=400, detail="Invalid user ID in state token")
     except Exception:
         logger.exception("Failed to query user during Google callback")
         raise HTTPException(status_code=500, detail="Database connection failed") from None
 
     if not user:
-        logger.warning("Google callback could not find user for state=%s", state)
+        logger.warning("Google callback could not find user for user_id=%s", user_id)
         raise HTTPException(status_code=404, detail="User not found")
 
     try:

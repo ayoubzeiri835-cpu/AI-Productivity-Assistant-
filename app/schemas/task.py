@@ -11,7 +11,6 @@ class TaskBase(BaseModel):
     status: TaskStatus = TaskStatus.TODO
     start_datetime: datetime | None = None
     duration_minutes: int | None = None
-    google_calendar_event_id: str | None = None
     category_id: int | None = None
 
     model_config = ConfigDict(use_enum_values=True)
@@ -27,12 +26,12 @@ class TaskUpdate(BaseModel):
     status: TaskStatus | None = None
     start_datetime: datetime | None = None
     duration_minutes: int | None = None
-    google_calendar_event_id: str | None = None
     category_id: int | None = None
 
 
 class TaskRead(TaskBase):
     id: int
     owner_id: int
+    google_calendar_event_id: str | None = None  # read-only; set server-side only
 
     model_config = ConfigDict(from_attributes=True, use_enum_values=True)

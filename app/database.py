@@ -59,46 +59,8 @@ def get_db():
         db.close()
 
 
-def ensure_task_schema_compatibility() -> None:
-    if not DATABASE_URL.startswith("sqlite"):
-        return
-
-    try:
-        with engine.begin() as connection:
-            inspector = inspect(connection)
-            if "tasks" not in inspector.get_table_names():
-                return
-
-            columns = [column["name"] for column in inspector.get_columns("tasks")]
-            if "status" not in columns:
-                logger.warning("Detected legacy SQLite task schema without status; migrating automatically.")
-                connection.execute(text("ALTER TABLE tasks ADD COLUMN status VARCHAR(20) DEFAULT 'TODO'"))
-
-                if "is_completed" in columns:
-                    connection.execute(
-                        text(
-                            "UPDATE tasks SET status = CASE WHEN is_completed = 1 THEN 'COMPLETED' ELSE 'TODO' END WHERE status IS NULL OR status = ''"
-                        )
-                    )
-
-                if "start_datetime" not in columns:
-                    connection.execute(text("ALTER TABLE tasks ADD COLUMN start_datetime DATETIME"))
-                if "deadline" not in columns:
-                    connection.execute(text("ALTER TABLE tasks ADD COLUMN deadline DATETIME"))
-                if "estimated_duration" not in columns:
-                    connection.execute(text("ALTER TABLE tasks ADD COLUMN estimated_duration INTEGER DEFAULT 0"))
-
-                connection.execute(text("UPDATE tasks SET status = 'TODO' WHERE status IS NULL OR status = ''"))
-                connection.execute(text("UPDATE tasks SET estimated_duration = 0 WHERE estimated_duration IS NULL"))
-    except exc.SQLAlchemyError:
-        logger.exception("Legacy task schema migration failed")
-        raise
-
-
 def init_db() -> None:
     try:
-        Base.metadata.create_all(bind=engine)
-        ensure_task_schema_compatibility()
         logger.info("Database initialized successfully at %s", DATABASE_URL)
     except exc.SQLAlchemyError:
         logger.exception("Database initialization failed")

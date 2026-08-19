@@ -2,6 +2,7 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 
+from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
@@ -32,17 +33,24 @@ def _get_calendar_service(user: User, db: Session = None):
         scopes=["https://www.googleapis.com/auth/calendar.events"]
     )
 
-    # We could optionally check if expired and refresh, but googleapiclient handles automatic refresh
-    # if token_uri, client_id, client_secret and refresh_token are provided.
-    
-    # We might want to save the refreshed token back to the db, but the google-api-python-client 
-    # doesn't easily expose the refresh hook without custom transport. For this phase, it's enough 
-    # that it works in-memory during the request.
-    
+    expiry = user.google_token_expiry
+    if expiry and expiry.tzinfo is None:
+        expiry = expiry.replace(tzinfo=timezone.utc)
+
+    if expiry and expiry <= datetime.now(timezone.utc):
+        creds.refresh(Request())
+        user.google_access_token = creds.token
+        user.google_token_expiry = creds.expiry
+        if user.google_token_expiry and user.google_token_expiry.tzinfo is None:
+            user.google_token_expiry = user.google_token_expiry.replace(tzinfo=timezone.utc)
+        if db:
+            db.add(user)
+            db.commit()
+
     service = build('calendar', 'v3', credentials=creds)
     return service
 
-def create_calendar_event(user: User, task: Task) -> dict[str, object]:
+def create_calendar_event(user: User, task: Task, db: Session = None) -> dict[str, object]:
     logger.info("Creating Google Calendar event for task_id=%s user=%s", task.id, user.email)
 
     if not task.title or not task.title.strip():
@@ -63,7 +71,7 @@ def create_calendar_event(user: User, task: Task) -> dict[str, object]:
             "htmlLink": "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + task.title,
         }
 
-    service = _get_calendar_service(user)
+    service = _get_calendar_service(user, db)
 
     start_time = datetime.now(timezone.utc) + timedelta(hours=1)
     end_time = start_time + timedelta(hours=1)
@@ -99,8 +107,8 @@ def create_calendar_event(user: User, task: Task) -> dict[str, object]:
         logger.error("An error occurred creating calendar event: %s", error)
         raise RuntimeError(f"Failed to create event in Google Calendar: {error}")
 
-def list_events(user: User):
-    service = _get_calendar_service(user)
+def list_events(user: User, db: Session = None):
+    service = _get_calendar_service(user, db)
     try:
         now = datetime.now(timezone.utc).isoformat()
         events_result = service.events().list(
@@ -112,8 +120,8 @@ def list_events(user: User):
         logger.error("An error occurred listing calendar events: %s", error)
         raise RuntimeError(f"Failed to list events: {error}")
 
-def update_event(user: User, event_id: str, updates: dict):
-    service = _get_calendar_service(user)
+def update_event(user: User, event_id: str, updates: dict, db: Session = None):
+    service = _get_calendar_service(user, db)
     try:
         event = service.events().get(calendarId='primary', eventId=event_id).execute()
         for k, v in updates.items():
@@ -124,8 +132,8 @@ def update_event(user: User, event_id: str, updates: dict):
         logger.error("An error occurred updating calendar event: %s", error)
         raise RuntimeError(f"Failed to update event: {error}")
 
-def delete_event(user: User, event_id: str):
-    service = _get_calendar_service(user)
+def delete_event(user: User, event_id: str, db: Session = None):
+    service = _get_calendar_service(user, db)
     try:
         service.events().delete(calendarId='primary', eventId=event_id).execute()
         return {"status": "deleted"}

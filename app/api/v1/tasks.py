@@ -79,7 +79,7 @@ def update_existing_task(task_id: int, task_in: TaskUpdate, db: Session = Depend
                 'start': {'dateTime': start_time.isoformat()},
                 'end': {'dateTime': end_time.isoformat()}
             }
-            update_event(current_user, updated_task.google_calendar_event_id, updates)
+            update_event(current_user, updated_task.google_calendar_event_id, updates, db)
         except Exception as exc:
             logger.warning("Failed to update Google Calendar event for task_id=%s: %s", task_id, exc)
 
@@ -100,7 +100,7 @@ def create_task_calendar_event(task_id: int, db: Session = Depends(get_db), curr
         raise HTTPException(status_code=404, detail="Task not found")
 
     try:
-        event = create_calendar_event(current_user, task)
+        event = create_calendar_event(current_user, task, db)
         if event.get("id") and not event.get("id").startswith("dry-run"):
             task.google_calendar_event_id = event["id"]
             db.commit()
@@ -130,7 +130,7 @@ def delete_existing_task(task_id: int, db: Session = Depends(get_db), current_us
 
     if task.google_calendar_event_id:
         try:
-            delete_event(current_user, task.google_calendar_event_id)
+            delete_event(current_user, task.google_calendar_event_id, db)
         except Exception as exc:
             logger.warning("Failed to delete Google Calendar event for task_id=%s: %s", task_id, exc)
 
