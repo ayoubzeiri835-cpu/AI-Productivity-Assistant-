@@ -24,6 +24,9 @@ def create_new_task(task_in: TaskCreate, db: Session = Depends(get_db), current_
 
     try:
         created_task = create_task(db, task_in, current_user.id)
+    except ValueError as exc:
+        logger.warning("Create task rejected for user=%s: %s", current_user.email, exc)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception:
         logger.exception("Failed to create task for user=%s", current_user.email)
         raise HTTPException(status_code=500, detail="Failed to create task") from None
@@ -60,6 +63,9 @@ def update_existing_task(task_id: int, task_in: TaskUpdate, db: Session = Depend
 
     try:
         updated_task = update_task(db, task, task_in)
+    except ValueError as exc:
+        logger.warning("Update task rejected for task_id=%s: %s", task_id, exc)
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception:
         logger.exception("Failed to update task task_id=%s", task_id)
         raise HTTPException(status_code=500, detail="Failed to update task") from None

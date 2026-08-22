@@ -5,7 +5,6 @@ from urllib.parse import urlencode
 
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.core.security import create_access_token
 from app.models.user import User
 

@@ -1,7 +1,6 @@
 fastapi
 uvicorn[standard]
 sqlalchemy
-psycopg2-binary
 alembic
 python-dotenv
 pydantic
@@ -13,3 +12,6 @@ pytest
 streamlit
 requests
 pandas
+google-auth
+google-auth-oauthlib
+google-api-python-client

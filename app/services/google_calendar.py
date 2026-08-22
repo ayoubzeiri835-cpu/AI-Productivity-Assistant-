@@ -8,6 +8,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
 from app.config import settings
+from app.models.calendar_event import CalendarEvent
 from app.models.task import Task
 from app.models.user import User
 from sqlalchemy.orm import Session
@@ -50,6 +51,93 @@ def _get_calendar_service(user: User, db: Session = None):
     service = build('calendar', 'v3', credentials=creds)
     return service
 
+def _task_event_window(task: Task) -> tuple[datetime, datetime]:
+    if task.start_datetime:
+        start_time = task.start_datetime
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=timezone.utc)
+    else:
+        start_time = datetime.now(timezone.utc) + timedelta(hours=1)
+
+    duration = task.duration_minutes or 60
+    end_time = start_time + timedelta(minutes=duration)
+    return start_time, end_time
+
+
+def _parse_google_datetime(value: str | None, fallback: datetime | None = None) -> datetime | None:
+    if not value:
+        return fallback
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return fallback
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _sync_calendar_event_mirror(
+    db: Session | None,
+    owner_id: int,
+    google_event_id: str | None,
+    start_datetime: datetime | None,
+    end_datetime: datetime | None,
+    status: str | None,
+    task_id: int | None = None,
+) -> None:
+    """Write-through the local CalendarEvent mirror after a confirmed Google Calendar change.
+
+    Only called after Google Calendar (or the dry-run stand-in) has already
+    confirmed success, so a failure here never fabricates a local event for
+    an operation that didn't actually happen. A failure to persist the
+    mirror is logged and swallowed rather than raised, since the Google
+    Calendar operation itself already succeeded by this point; the local
+    cache may end up momentarily stale rather than the whole operation
+    being reported as failed to the caller.
+    """
+    if db is None or not google_event_id:
+        return
+
+    try:
+        mirror = (
+            db.query(CalendarEvent)
+            .filter(CalendarEvent.owner_id == owner_id, CalendarEvent.google_event_id == google_event_id)
+            .first()
+        )
+        if mirror is None:
+            mirror = CalendarEvent(owner_id=owner_id, google_event_id=google_event_id)
+            db.add(mirror)
+
+        if task_id is not None:
+            mirror.task_id = task_id
+        mirror.start_datetime = start_datetime
+        mirror.end_datetime = end_datetime
+        mirror.status = status
+        mirror.last_synced_at = datetime.now(timezone.utc)
+        db.commit()
+    except Exception:
+        logger.exception("Failed to synchronize local CalendarEvent mirror for google_event_id=%s", google_event_id)
+        db.rollback()
+
+
+def _delete_calendar_event_mirror(db: Session | None, owner_id: int, google_event_id: str | None) -> None:
+    if db is None or not google_event_id:
+        return
+
+    try:
+        mirror = (
+            db.query(CalendarEvent)
+            .filter(CalendarEvent.owner_id == owner_id, CalendarEvent.google_event_id == google_event_id)
+            .first()
+        )
+        if mirror is not None:
+            db.delete(mirror)
+            db.commit()
+    except Exception:
+        logger.exception("Failed to remove local CalendarEvent mirror for google_event_id=%s", google_event_id)
+        db.rollback()
+
+
 def create_calendar_event(user: User, task: Task, db: Session = None) -> dict[str, object]:
     logger.info("Creating Google Calendar event for task_id=%s user=%s", task.id, user.email)
 
@@ -57,11 +145,15 @@ def create_calendar_event(user: User, task: Task, db: Session = None) -> dict[st
         logger.warning("Calendar event creation rejected because task title is empty")
         raise RuntimeError("Task title is required")
 
+    start_time, end_time = _task_event_window(task)
+
     if os.getenv("GOOGLE_CALENDAR_DRY_RUN", "false").lower() == "true":
-        start_time = datetime.now(timezone.utc) + timedelta(hours=1)
-        end_time = start_time + timedelta(hours=1)
+        google_event_id = f"dry-run-{task.id}"
+        _sync_calendar_event_mirror(
+            db, user.id, google_event_id, start_time, end_time, "confirmed", task_id=task.id
+        )
         return {
-            "id": f"dry-run-{task.id}",
+            "id": google_event_id,
             "summary": task.title,
             "description": task.description or "",
             "start": start_time.isoformat(),
@@ -72,9 +164,6 @@ def create_calendar_event(user: User, task: Task, db: Session = None) -> dict[st
         }
 
     service = _get_calendar_service(user, db)
-
-    start_time = datetime.now(timezone.utc) + timedelta(hours=1)
-    end_time = start_time + timedelta(hours=1)
 
     event_body = {
         'summary': task.title,
@@ -93,13 +182,22 @@ def create_calendar_event(user: User, task: Task, db: Session = None) -> dict[st
         event = service.events().insert(calendarId='primary', body=event_body).execute()
         logger.info("Calendar event created for task_id=%s, event_id=%s", task.id, event.get('id'))
 
+        google_event_id = event.get('id')
+        confirmed_start = _parse_google_datetime(event.get('start', {}).get('dateTime'), start_time)
+        confirmed_end = _parse_google_datetime(event.get('end', {}).get('dateTime'), end_time)
+        confirmed_status = event.get('status')
+
+        _sync_calendar_event_mirror(
+            db, user.id, google_event_id, confirmed_start, confirmed_end, confirmed_status, task_id=task.id
+        )
+
         return {
-            "id": event.get('id'),
+            "id": google_event_id,
             "summary": event.get('summary'),
             "description": event.get('description'),
             "start": event.get('start', {}).get('dateTime'),
             "end": event.get('end', {}).get('dateTime'),
-            "status": event.get('status'),
+            "status": confirmed_status,
             "connected_account": user.google_account_email,
             "htmlLink": event.get('htmlLink')
         }
@@ -121,21 +219,51 @@ def list_events(user: User, db: Session = None):
         raise RuntimeError(f"Failed to list events: {error}")
 
 def update_event(user: User, event_id: str, updates: dict, db: Session = None):
+    if os.getenv("GOOGLE_CALENDAR_DRY_RUN", "false").lower() == "true":
+        now = datetime.now(timezone.utc)
+        start_raw = updates.get('start', {}).get('dateTime') if isinstance(updates.get('start'), dict) else None
+        end_raw = updates.get('end', {}).get('dateTime') if isinstance(updates.get('end'), dict) else None
+        confirmed_start = _parse_google_datetime(start_raw, now)
+        confirmed_end = _parse_google_datetime(end_raw, now + timedelta(hours=1))
+
+        updated_event = {
+            "id": event_id,
+            "summary": updates.get("summary"),
+            "description": updates.get("description"),
+            "start": {"dateTime": confirmed_start.isoformat()},
+            "end": {"dateTime": confirmed_end.isoformat()},
+            "status": "confirmed",
+        }
+        _sync_calendar_event_mirror(db, user.id, event_id, confirmed_start, confirmed_end, "confirmed")
+        return updated_event
+
     service = _get_calendar_service(user, db)
     try:
         event = service.events().get(calendarId='primary', eventId=event_id).execute()
         for k, v in updates.items():
             event[k] = v
         updated_event = service.events().update(calendarId='primary', eventId=event_id, body=event).execute()
+
+        confirmed_start = _parse_google_datetime(updated_event.get('start', {}).get('dateTime'))
+        confirmed_end = _parse_google_datetime(updated_event.get('end', {}).get('dateTime'))
+        _sync_calendar_event_mirror(
+            db, user.id, event_id, confirmed_start, confirmed_end, updated_event.get('status')
+        )
+
         return updated_event
     except HttpError as error:
         logger.error("An error occurred updating calendar event: %s", error)
         raise RuntimeError(f"Failed to update event: {error}")
 
 def delete_event(user: User, event_id: str, db: Session = None):
+    if os.getenv("GOOGLE_CALENDAR_DRY_RUN", "false").lower() == "true":
+        _delete_calendar_event_mirror(db, user.id, event_id)
+        return {"status": "deleted"}
+
     service = _get_calendar_service(user, db)
     try:
         service.events().delete(calendarId='primary', eventId=event_id).execute()
+        _delete_calendar_event_mirror(db, user.id, event_id)
         return {"status": "deleted"}
     except HttpError as error:
         logger.error("An error occurred deleting calendar event: %s", error)

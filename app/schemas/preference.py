@@ -10,6 +10,10 @@ class PreferenceCreate(PreferenceBase):
     pass
 
 
+class PreferenceUpdate(BaseModel):
+    value: str
+
+
 class PreferenceRead(PreferenceBase):
     id: int
     user_id: int

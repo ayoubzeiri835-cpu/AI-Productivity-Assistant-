@@ -29,7 +29,6 @@ def upgrade() -> None:
         """
     )
 
-    op.alter_column("tasks", "status", existing_type=sa.String(length=20), nullable=False, server_default="TODO")
     op.drop_column("tasks", "is_completed")
 
 

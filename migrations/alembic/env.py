@@ -12,7 +12,7 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from app.database import Base
-from app.models import Category, Preference, Task, User  # noqa: F401
+from app.models import CalendarEvent, Category, Preference, Tag, Task, User  # noqa: F401
 from app.config import settings
 
 # this is the Alembic Config object, which provides

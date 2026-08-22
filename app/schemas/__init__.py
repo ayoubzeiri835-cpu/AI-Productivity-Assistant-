@@ -2,6 +2,7 @@ from app.schemas.user import UserCreate, UserRead, UserLogin
 from app.schemas.task import TaskCreate, TaskRead, TaskUpdate
 from app.schemas.category import CategoryCreate, CategoryRead
 from app.schemas.preference import PreferenceCreate, PreferenceRead
+from app.schemas.tag import TagCreate, TagRead
 
 __all__ = [
     "UserCreate",
@@ -14,4 +15,6 @@ __all__ = [
     "CategoryRead",
     "PreferenceCreate",
     "PreferenceRead",
+    "TagCreate",
+    "TagRead",
 ]

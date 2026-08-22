@@ -23,3 +23,5 @@ class User(Base):
 
     tasks = relationship("Task", back_populates="owner", cascade="all, delete-orphan")
     preferences = relationship("Preference", back_populates="user", cascade="all, delete-orphan")
+    categories = relationship("Category", back_populates="owner", cascade="all, delete-orphan")
+    calendar_events = relationship("CalendarEvent", back_populates="owner", cascade="all, delete-orphan")

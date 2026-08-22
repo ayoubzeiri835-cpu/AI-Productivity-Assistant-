@@ -87,21 +87,40 @@ def load_tasks():
 
 
 def load_categories():
-    return api_request("GET", "/categories/", auth=False)
+    return api_request("GET", "/categories/", auth=True)
 
 
 def load_preferences():
     return api_request("GET", "/preferences/", auth=True)
 
 
-def create_task(title: str, description: str, category_id: int | None, status: str, start_datetime: str | None = None, duration_minutes: int | None = None):
+def load_tags():
+    return api_request("GET", "/tags/", auth=True)
+
+
+def create_task(
+    title: str,
+    description: str,
+    category_id: int | None,
+    status: str,
+    start_datetime: str | None = None,
+    deadline: str | None = None,
+    duration_minutes: int | None = None,
+    importance: str | None = None,
+    tags: list[str] | None = None,
+    dependencies: list[int] | None = None,
+):
     payload = {
         "title": title,
         "description": description or None,
         "status": status,
         "start_datetime": start_datetime,
+        "deadline": deadline,
         "duration_minutes": duration_minutes,
+        "importance": importance,
         "category_id": category_id,
+        "tags": tags,
+        "dependencies": dependencies,
     }
     return api_request("POST", "/tasks/", payload=payload, auth=True)
 
@@ -318,6 +337,10 @@ if st.session_state.get("access_token"):
         st.subheader("Manage tasks")
         tasks = load_tasks()
         categories = load_categories()
+        existing_tags = load_tags()
+        existing_tag_names = sorted({t["name"] for t in existing_tags})
+        importance_options = [None, "LOW", "MEDIUM", "HIGH", "CRITICAL"]
+        importance_format = lambda value: "Unset" if value is None else value
 
         if st.button("Connect Google Calendar"):
             try:
@@ -340,7 +363,23 @@ if st.session_state.get("access_token"):
             )
             start_date = st.date_input("Start date", value=None, min_value=None)
             start_time = st.time_input("Start time", value=None)
+            st.markdown("**Deadline** _(optional — when the task must be done by)_")
+            deadline_date = st.date_input("Deadline date", value=None, min_value=None, key="create_deadline_date")
+            deadline_time = st.time_input("Deadline time", value=None, key="create_deadline_time")
             duration_minutes = st.number_input("Duration (minutes)", min_value=0, step=15, value=60)
+            selected_importance = st.selectbox("Importance", options=importance_options, format_func=importance_format)
+            selected_tags = st.multiselect(
+                "Tags",
+                options=existing_tag_names,
+                accept_new_options=True,
+                help="Pick existing tags or type a new name and press Enter",
+            )
+            dependency_options = {t["id"]: t["title"] for t in tasks}
+            selected_dependencies = st.multiselect(
+                "Depends on",
+                options=list(dependency_options.keys()),
+                format_func=lambda tid: dependency_options[tid],
+            )
             submitted = st.form_submit_button("Create task")
             if submitted:
                 if not title:
@@ -351,14 +390,23 @@ if st.session_state.get("access_token"):
                         if start_date and start_time:
                             dt = datetime.combine(start_date, start_time).astimezone()
                             start_datetime_iso = dt.isoformat()
-                            
+
+                        deadline_iso = None
+                        if deadline_date and deadline_time:
+                            dl = datetime.combine(deadline_date, deadline_time).astimezone()
+                            deadline_iso = dl.isoformat()
+
                         create_task(
                             title,
                             description,
                             selected_category if selected_category is not None else None,
                             task_status,
                             start_datetime_iso,
+                            deadline_iso,
                             duration_minutes if duration_minutes > 0 else None,
+                            selected_importance,
+                            selected_tags or None,
+                            selected_dependencies or None,
                         )
                         st.success("Task created")
                         st.rerun()
@@ -390,10 +438,30 @@ if st.session_state.get("access_token"):
                         end_str = e_dt.strftime("%Y-%m-%d %H:%M")
                     except:
                         pass
-                
+
+                deadline_val = task.get("deadline")
+                deadline_str = "N/A"
+                if deadline_val:
+                    try:
+                        dl_dt = datetime.fromisoformat(deadline_val.replace("Z", "+00:00"))
+                        if dl_dt.tzinfo is None:
+                            dl_dt = dl_dt.replace(tzinfo=timezone.utc)
+                        deadline_str = dl_dt.strftime("%Y-%m-%d %H:%M")
+                    except:
+                        pass
+
+                task_tag_names = [t["name"] for t in task.get("tags") or []]
+                dependency_titles = [
+                    next((t["title"] for t in tasks if t["id"] == dep_id), f"#{dep_id}")
+                    for dep_id in (task.get("dependencies") or [])
+                ]
+
                 with st.container():
                     st.markdown(f"**{task['title']}**")
                     st.write(f"Status: **{status}** | Start: {start_str} | Duration: {duration}m | End: {end_str} | {remaining_text}")
+                    st.write(f"Deadline: {deadline_str} | Importance: {task.get('importance') or 'Unset'}")
+                    st.write(f"Tags: {', '.join(task_tag_names) if task_tag_names else 'None'}")
+                    st.write(f"Depends on: {', '.join(dependency_titles) if dependency_titles else 'None'}")
                     col1, col2, col3, col4 = st.columns([1, 1, 1, 5])
                     with col1:
                         if st.button("Update", key=f"update_btn_{task['id']}"):
@@ -454,12 +522,49 @@ if st.session_state.get("access_token"):
                                     pass
                             upd_date = st.date_input("Start date", value=def_date)
                             upd_time = st.time_input("Start time", value=def_time)
+
+                            def_deadline_date, def_deadline_time = None, None
+                            if deadline_val:
+                                try:
+                                    dl_dt_p = datetime.fromisoformat(deadline_val.replace("Z", "+00:00"))
+                                    def_deadline_date = dl_dt_p.date()
+                                    def_deadline_time = dl_dt_p.time()
+                                except:
+                                    pass
+                            st.markdown("**Deadline** _(optional — when the task must be done by)_")
+                            upd_deadline_date = st.date_input("Deadline date", value=def_deadline_date, key=f"deadline_date_{task['id']}")
+                            upd_deadline_time = st.time_input("Deadline time", value=def_deadline_time, key=f"deadline_time_{task['id']}")
+
                             upd_duration = st.number_input("Duration (minutes)", min_value=0, step=15, value=duration)
                             upd_cat = st.selectbox(
-                                "Category", 
-                                options=[None] + list(category_options.keys()), 
+                                "Category",
+                                options=[None] + list(category_options.keys()),
                                 format_func=lambda value: "Uncategorized" if value is None else category_options[value],
                                 index=0 if not task.get("category_id") else (list(category_options.keys()).index(task["category_id"]) + 1 if task["category_id"] in category_options else 0)
+                            )
+                            current_importance = task.get("importance")
+                            upd_importance = st.selectbox(
+                                "Importance",
+                                options=importance_options,
+                                index=importance_options.index(current_importance) if current_importance in importance_options else 0,
+                                format_func=importance_format,
+                                key=f"importance_{task['id']}",
+                            )
+                            upd_tags = st.multiselect(
+                                "Tags",
+                                options=sorted(set(existing_tag_names) | set(task_tag_names)),
+                                default=task_tag_names,
+                                accept_new_options=True,
+                                key=f"tags_{task['id']}",
+                            )
+                            edit_dependency_options = {t["id"]: t["title"] for t in tasks if t["id"] != task["id"]}
+                            current_dependency_ids = [d for d in (task.get("dependencies") or []) if d in edit_dependency_options]
+                            upd_dependencies = st.multiselect(
+                                "Depends on",
+                                options=list(edit_dependency_options.keys()),
+                                default=current_dependency_ids,
+                                format_func=lambda tid: edit_dependency_options[tid],
+                                key=f"deps_{task['id']}",
                             )
                             if st.form_submit_button("Save Changes"):
                                 if not upd_title:
@@ -470,14 +575,24 @@ if st.session_state.get("access_token"):
                                         if upd_date and upd_time:
                                             dt = datetime.combine(upd_date, upd_time).astimezone()
                                             start_iso = dt.isoformat()
+
+                                        deadline_iso = None
+                                        if upd_deadline_date and upd_deadline_time:
+                                            dl = datetime.combine(upd_deadline_date, upd_deadline_time).astimezone()
+                                            deadline_iso = dl.isoformat()
+
                                         update_task(
                                             task["id"],
                                             title=upd_title,
                                             description=upd_description,
                                             status=upd_status,
                                             start_datetime=start_iso,
+                                            deadline=deadline_iso,
                                             duration_minutes=upd_duration,
-                                            category_id=upd_cat
+                                            category_id=upd_cat,
+                                            importance=upd_importance,
+                                            tags=upd_tags,
+                                            dependencies=upd_dependencies,
                                         )
                                         st.success("Task updated")
                                         st.session_state[f"edit_task_{task['id']}"] = False
