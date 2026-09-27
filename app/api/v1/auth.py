@@ -9,7 +9,7 @@ from app.crud.user import create_user, get_user_by_email
 from app.database import get_db
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserOut
-from app.services.google_oauth import build_authorization_url, exchange_code_for_tokens
+from app.services.google_oauth import build_authorization_url, exchange_code_for_tokens, is_google_oauth_configured
 
 router = APIRouter(tags=["Authentication"])
 logger = logging.getLogger(__name__)
@@ -104,6 +104,10 @@ def google_callback(code: str | None = None, state: str | None = None, db: Sessi
     if not state:
         logger.warning("Google callback missing state")
         raise HTTPException(status_code=400, detail="Missing state")
+
+    if not is_google_oauth_configured():
+        logger.warning("Google callback rejected because Google OAuth is not configured")
+        raise HTTPException(status_code=400, detail="Google OAuth credentials are not configured")
 
     payload = decode_token(state)
     if not payload:

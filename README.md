@@ -184,7 +184,7 @@ Planned tables (PostgreSQL, via SQLAlchemy ORM):
 |---|---|
 | **Frontend** | [Streamlit](https://streamlit.io/) |
 | **Backend** | [FastAPI](https://fastapi.tiangolo.com/) |
-| **Database** | PostgreSQL |
+| **Database** | SQLite |
 | **ORM** | SQLAlchemy |
 | **Auth** | Google OAuth (optional) |
 | **Calendar** | Google Calendar API |
@@ -265,7 +265,7 @@ Recommended learning/build order for contributors ramping up on the stack:
 
 1. Streamlit
 2. FastAPI
-3. PostgreSQL modeling
+3. SQLite 
 4. SQLAlchemy
 5. Google OAuth
 6. Google Calendar API

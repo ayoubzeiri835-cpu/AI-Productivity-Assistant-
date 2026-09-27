@@ -1,6 +1,7 @@
 import os
 import urllib.parse
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 import requests
 import streamlit as st
@@ -8,6 +9,16 @@ import pandas as pd
 
 
 st.set_page_config(page_title="AI Productivity Assistant", page_icon="✅", layout="wide")
+
+
+def _load_css() -> None:
+    """Inject the app's centralized stylesheet. Purely presentational."""
+    css_path = Path(__file__).parent / "style.css"
+    if css_path.exists():
+        st.markdown(f"<style>{css_path.read_text()}</style>", unsafe_allow_html=True)
+
+
+_load_css()
 
 DEFAULT_BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000/api/v1")
 
@@ -98,6 +109,10 @@ def load_tags():
     return api_request("GET", "/tags/", auth=True)
 
 
+def load_priorities():
+    return api_request("GET", "/priorities/", auth=True)
+
+
 def create_task(
     title: str,
     description: str,
@@ -183,6 +198,10 @@ def create_preference(key: str, value: str):
     return api_request("POST", "/preferences/", payload={"key": key, "value": value}, auth=True)
 
 
+def send_conversation_message(message: str):
+    return api_request("POST", "/conversation/", payload={"message": message}, auth=True)
+
+
 def get_google_status():
     return api_request("GET", "/auth/google/status", auth=True)
 
@@ -226,6 +245,28 @@ def build_google_event_edit_url(summary: str, description: str | None, start_iso
     return base + "?" + urllib.parse.urlencode(params)
 
 
+def _status_badge_html(status: str) -> str:
+    """Purely presentational: renders the existing status value as a styled badge."""
+    css_class = str(status or "TODO").lower()
+    label = str(status or "TODO").replace("_", " ").title()
+    return f'<span class="badge badge-{css_class}">{label}</span>'
+
+
+def _importance_badge_html(importance: str | None) -> str:
+    """Purely presentational: renders the existing importance value as a styled badge."""
+    if not importance:
+        return '<span class="text-muted">No importance set</span>'
+    css_class = str(importance).lower()
+    return f'<span class="badge badge-{css_class}">{importance}</span>'
+
+
+def _tag_pills_html(names: list[str]) -> str:
+    """Purely presentational: renders the existing tag names as styled pills."""
+    if not names:
+        return '<span class="text-muted">No tags</span>'
+    return "".join(f'<span class="pill">{name}</span>' for name in names)
+
+
 if "backend_url" not in st.session_state:
     st.session_state["backend_url"] = DEFAULT_BACKEND_URL
 if "access_token" not in st.session_state:
@@ -258,15 +299,33 @@ def handle_auth_mode_change(active_mode: str):
         clear_auth_fields(previous_mode)
         st.session_state[AUTH_MODE_PREVIOUS_KEY] = active_mode
 
-st.title("AI Productivity Assistant")
-st.caption("A Streamlit dashboard for your FastAPI backend")
+st.markdown(
+    """
+    <div class="app-header">
+      <span class="app-eyebrow">✅ Productivity workspace</span>
+      <h1>AI Productivity Assistant</h1>
+      <p style="color:var(--color-text-secondary); font-size:0.95rem; margin-top:0.1rem;">
+       
+      </p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 with st.sidebar:
-    st.header("Connection")
-   
+    st.markdown(
+        """
+        <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
+          <span style="font-size:1.3rem;">✅</span>
+          <span style="font-weight:700; font-size:1.05rem; color:var(--color-text);">Productivity</span>
+        </div>
+        <p class="text-muted" style="margin-top:0;">Your workspace</p>
+        """,
+        unsafe_allow_html=True,
+    )
 
     if st.session_state.get("access_token"):
-        st.header("Account")
+        st.header("Account", divider="gray")
         if st.button("Sign out"):
             st.session_state["access_token"] = None
             st.session_state["current_user"] = None
@@ -276,6 +335,7 @@ with st.sidebar:
             st.session_state[LOGIN_PASSWORD_KEY] = ""
             st.rerun()
 
+        st.markdown('<p class="text-muted" style="margin-bottom:0.3rem;">Integrations</p>', unsafe_allow_html=True)
         try:
             google_status = get_google_status()
             if google_status.get("connected"):
@@ -285,7 +345,7 @@ with st.sidebar:
         except RuntimeError as exc:
             st.warning(str(exc))
     else:
-        st.header("Authentication")
+        st.header("Sign in", divider="gray")
         auth_mode = st.radio(
             "Mode",
             ["Login", "Register"],
@@ -299,7 +359,7 @@ with st.sidebar:
             email = st.text_input("Email", key=REGISTER_EMAIL_KEY)
             password = st.text_input("Password", type="password", key=REGISTER_PASSWORD_KEY)
             full_name = st.text_input("Full name", key=REGISTER_FULL_NAME_KEY)
-            if st.button("Create account"):
+            if st.button("Create account", type="primary"):
                 if not email or not password:
                     st.error("Email and password are required")
                 else:
@@ -310,7 +370,7 @@ with st.sidebar:
         else:
             email = st.text_input("Email", key=LOGIN_EMAIL_KEY)
             password = st.text_input("Password", type="password", key=LOGIN_PASSWORD_KEY)
-            if st.button("Log in"):
+            if st.button("Log in", type="primary"):
                 if not email or not password:
                     st.error("Email and password are required")
                 else:
@@ -327,14 +387,84 @@ if st.session_state.get("access_token"):
 
     user = st.session_state.get("current_user") or {}
     if user:
-        st.subheader(f"Welcome, {user.get('full_name')} ")
+        initial = (user.get("full_name") or user.get("email") or "?")[:1].upper()
+        st.markdown(
+            f"""
+            <div style="display:flex; align-items:center; gap:0.7rem; margin-bottom:1.4rem;">
+              <div style="width:2.4rem; height:2.4rem; border-radius:50%; background:var(--color-primary-soft);
+                          color:var(--color-primary); display:flex; align-items:center; justify-content:center;
+                          font-weight:700; font-size:1rem;">{initial}</div>
+              <div>
+                <div style="font-weight:650; color:var(--color-text); font-size:1.05rem;">Welcome, {user.get('full_name')}</div>
+                <div class="text-muted">{user.get('email', '')}</div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
     else:
         st.warning("Could not load your user profile from the backend.")
 
-    tab_tasks, tab_categories, tab_preferences = st.tabs(["Tasks", "Categories", "Preferences"])
+    tab_assistant, tab_tasks, tab_priorities, tab_categories, tab_preferences = st.tabs(
+        ["💬 Assistant", "📋 Tasks", "🎯 Priorities", "🏷️ Categories", "⚙️ Preferences"]
+    )
+
+    with tab_assistant:
+        st.markdown(
+            """
+            <div class="section-title"><h2>Ask the assistant</h2></div>
+            <p class="section-subtitle">Describe what you want in plain language - create a task, plan a
+            goal, ask what to focus on, get recommendations, or ask about scheduling.</p>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.session_state.setdefault("conversation_history", [])
+
+        with st.form("conversation_form", clear_on_submit=True):
+            message = st.text_area(
+                "Message",
+                placeholder='e.g. "Add a task to prepare the Q4 report tomorrow at 10am" '
+                'or "What should I focus on today?"',
+            )
+            if st.form_submit_button("Send", type="primary"):
+                if not message or not message.strip():
+                    st.error("Please enter a message")
+                else:
+                    try:
+                        result = send_conversation_message(message)
+                        st.session_state["conversation_history"].append({"message": message, "result": result})
+                    except RuntimeError as exc:
+                        st.session_state["conversation_history"].append({"message": message, "error": str(exc)})
+
+        for entry in reversed(st.session_state["conversation_history"]):
+            with st.container(border=True):
+                st.markdown(
+                    f'<p class="text-muted" style="margin-bottom:0.3rem;">You asked</p>{entry["message"]}',
+                    unsafe_allow_html=True,
+                )
+                if "error" in entry:
+                    st.error(entry["error"])
+                else:
+                    result = entry["result"]
+                    st.markdown(result.get("response") or "")
+                    tags_html = ""
+                    if result.get("intent"):
+                        tags_html += f'<span class="badge">{result["intent"]}</span>'
+                    if result.get("action"):
+                        tags_html += f' <span class="text-muted">{result["action"]}</span>'
+                    if tags_html:
+                        st.markdown(
+                            f'<div style="margin-top:0.4rem;">{tags_html}</div>', unsafe_allow_html=True
+                        )
 
     with tab_tasks:
-        st.subheader("Manage tasks")
+        st.markdown(
+            """
+            <div class="section-title"><h2>Manage tasks</h2></div>
+            <p class="section-subtitle">Create, schedule, and organize your work.</p>
+            """,
+            unsafe_allow_html=True,
+        )
         tasks = load_tasks()
         categories = load_categories()
         existing_tags = load_tags()
@@ -342,7 +472,7 @@ if st.session_state.get("access_token"):
         importance_options = [None, "LOW", "MEDIUM", "HIGH", "CRITICAL"]
         importance_format = lambda value: "Unset" if value is None else value
 
-        if st.button("Connect Google Calendar"):
+        if st.button("🔗 Connect Google Calendar"):
             try:
                 data = connect_google_calendar()
                 url = data.get("authorization_url", "")
@@ -353,21 +483,42 @@ if st.session_state.get("access_token"):
         category_options = {category["id"]: category["name"] for category in categories}
 
         with st.form("create_task_form"):
+            st.markdown("##### New task")
             title = st.text_input("Title")
             description = st.text_area("Description")
-            selected_category = st.selectbox("Category", options=[None] + list(category_options.keys()), format_func=lambda value: "Uncategorized" if value is None else category_options[value])
-            task_status = st.selectbox(
-                "Task Status",
-                options=["TODO", "IN_PROGRESS", "PAUSED", "COMPLETED", "CANCELLED"],
-                index=0,
+
+            col_cat, col_status, col_importance = st.columns(3)
+            with col_cat:
+                selected_category = st.selectbox("Category", options=[None] + list(category_options.keys()), format_func=lambda value: "Uncategorized" if value is None else category_options[value])
+            with col_status:
+                task_status = st.selectbox(
+                    "Task Status",
+                    options=["TODO", "IN_PROGRESS", "PAUSED", "COMPLETED", "CANCELLED"],
+                    index=0,
+                )
+            with col_importance:
+                selected_importance = st.selectbox("Importance", options=importance_options, format_func=importance_format)
+
+            st.markdown(
+                "##### Scheduling  \n"
+                "<span class='text-muted'>Start is when you'll work on it. Deadline is when it must be done.</span>",
+                unsafe_allow_html=True,
             )
-            start_date = st.date_input("Start date", value=None, min_value=None)
-            start_time = st.time_input("Start time", value=None)
-            st.markdown("**Deadline** _(optional — when the task must be done by)_")
-            deadline_date = st.date_input("Deadline date", value=None, min_value=None, key="create_deadline_date")
-            deadline_time = st.time_input("Deadline time", value=None, key="create_deadline_time")
+            col_start_date, col_start_time = st.columns(2)
+            with col_start_date:
+                start_date = st.date_input("Start date", value=None, min_value=None)
+            with col_start_time:
+                start_time = st.time_input("Start time", value=None)
+
+            col_deadline_date, col_deadline_time = st.columns(2)
+            with col_deadline_date:
+                deadline_date = st.date_input("Deadline date", value=None, min_value=None, key="create_deadline_date")
+            with col_deadline_time:
+                deadline_time = st.time_input("Deadline time", value=None, key="create_deadline_time")
+
             duration_minutes = st.number_input("Duration (minutes)", min_value=0, step=15, value=60)
-            selected_importance = st.selectbox("Importance", options=importance_options, format_func=importance_format)
+
+            st.markdown("##### Organize")
             selected_tags = st.multiselect(
                 "Tags",
                 options=existing_tag_names,
@@ -380,7 +531,7 @@ if st.session_state.get("access_token"):
                 options=list(dependency_options.keys()),
                 format_func=lambda tid: dependency_options[tid],
             )
-            submitted = st.form_submit_button("Create task")
+            submitted = st.form_submit_button("Create task", type="primary")
             if submitted:
                 if not title:
                     st.error("Task title is required")
@@ -419,7 +570,21 @@ if st.session_state.get("access_token"):
                 task_df["category_name"] = task_df["category_id"].map(category_options).fillna("Uncategorized")
                 task_df["remaining"] = task_df.apply(lambda row: compute_task_remaining(row.to_dict()), axis=1)
                 task_df = task_df[["id", "title", "status", "remaining", "category_name", "owner_id"]]
-            st.dataframe(task_df, use_container_width=True)
+            st.markdown("##### Overview")
+            st.dataframe(
+                task_df,
+                use_container_width=True,
+                hide_index=True,
+                column_config={
+                    "id": st.column_config.NumberColumn("ID", width="small"),
+                    "title": st.column_config.TextColumn("Title", width="medium"),
+                    "status": st.column_config.TextColumn("Status", width="small"),
+                    "remaining": st.column_config.TextColumn("Remaining"),
+                    "category_name": st.column_config.TextColumn("Category", width="small"),
+                    "owner_id": st.column_config.NumberColumn("Owner", width="small"),
+                },
+            )
+            st.markdown("##### Task list")
 
             for task in tasks:
                 status = task.get("status", "TODO")
@@ -456,21 +621,41 @@ if st.session_state.get("access_token"):
                     for dep_id in (task.get("dependencies") or [])
                 ]
 
-                with st.container():
-                    st.markdown(f"**{task['title']}**")
-                    st.write(f"Status: **{status}** | Start: {start_str} | Duration: {duration}m | End: {end_str} | {remaining_text}")
-                    st.write(f"Deadline: {deadline_str} | Importance: {task.get('importance') or 'Unset'}")
-                    st.write(f"Tags: {', '.join(task_tag_names) if task_tag_names else 'None'}")
-                    st.write(f"Depends on: {', '.join(dependency_titles) if dependency_titles else 'None'}")
+                with st.container(border=True):
+                    st.markdown(f'<div class="task-card-title">{task["title"]}</div>', unsafe_allow_html=True)
+                    st.markdown(
+                        f'<div class="task-card-meta">'
+                        f'{_status_badge_html(status)}'
+                        f'<span><span class="meta-label">Start</span>{start_str}</span>'
+                        f'<span><span class="meta-label">Duration</span>{duration}m</span>'
+                        f'<span><span class="meta-label">End</span>{end_str}</span>'
+                        f'<span>{remaining_text}</span>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.markdown(
+                        f'<div class="task-card-meta">'
+                        f'<span><span class="meta-label">Deadline</span>{deadline_str}</span>'
+                        f'{_importance_badge_html(task.get("importance"))}'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.markdown(_tag_pills_html(task_tag_names), unsafe_allow_html=True)
+                    if dependency_titles:
+                        st.markdown(
+                            f'<p class="text-muted" style="margin-top:0.5rem;">Depends on: {", ".join(dependency_titles)}</p>',
+                            unsafe_allow_html=True,
+                        )
+                    st.markdown("<div style='margin-top:0.6rem;'></div>", unsafe_allow_html=True)
                     col1, col2, col3, col4 = st.columns([1, 1, 1, 5])
                     with col1:
-                        if st.button("Update", key=f"update_btn_{task['id']}"):
+                        if st.button("✏️ Edit", key=f"update_btn_{task['id']}"):
                             st.session_state[f"edit_task_{task['id']}"] = not st.session_state.get(f"edit_task_{task['id']}", False)
                     with col2:
-                        if st.button("Delete", key=f"delete_btn_{task['id']}"):
+                        if st.button("🗑️ Delete", key=f"delete_btn_{task['id']}"):
                             st.session_state[f"confirm_delete_{task['id']}"] = True
                     with col3:
-                        if st.button("Calendar", key=f"calendar_{task['id']}"):
+                        if st.button("🗓️ Calendar", key=f"calendar_{task['id']}"):
                             try:
                                 result = create_google_calendar_event(task["id"])
                                 summary = result.get("summary", task["title"]) if isinstance(result, dict) else task["title"]
@@ -505,6 +690,7 @@ if st.session_state.get("access_token"):
                                 
                     if st.session_state.get(f"edit_task_{task['id']}"):
                         with st.form(f"edit_form_{task['id']}"):
+                            st.markdown("##### Edit task")
                             upd_title = st.text_input("Title", value=task["title"])
                             upd_description = st.text_area("Description", value=task.get("description") or "")
                             upd_status = st.selectbox(
@@ -566,7 +752,7 @@ if st.session_state.get("access_token"):
                                 format_func=lambda tid: edit_dependency_options[tid],
                                 key=f"deps_{task['id']}",
                             )
-                            if st.form_submit_button("Save Changes"):
+                            if st.form_submit_button("Save Changes", type="primary"):
                                 if not upd_title:
                                     st.error("Title is required")
                                 else:
@@ -602,12 +788,74 @@ if st.session_state.get("access_token"):
         else:
             st.info("No tasks yet. Create one to get started.")
 
+    with tab_priorities:
+        st.markdown(
+            """
+            <div class="section-title"><h2>Today's priorities</h2></div>
+            <p class="section-subtitle">Your active tasks, ranked by deadline, importance, effort, dependencies, and preferences.</p>
+            """,
+            unsafe_allow_html=True,
+        )
+        try:
+            priorities = load_priorities()
+        except RuntimeError as exc:
+            priorities = []
+            st.error(str(exc))
+
+        if priorities:
+            priority_tasks = {t["id"]: t for t in load_tasks()}
+
+            for entry in priorities:
+                priority_task = priority_tasks.get(entry["task_id"])
+                if not priority_task:
+                    continue
+
+                score = entry["score"]
+                tier_emoji = "🔥" if score >= 80 else ("🟠" if score >= 55 else "🟡")
+
+                with st.container(border=True):
+                    st.markdown(
+                        f'<div class="task-card-title">{tier_emoji} {priority_task["title"]}</div>',
+                        unsafe_allow_html=True,
+                    )
+                    st.markdown(
+                        f'<div class="task-card-meta">'
+                        f'{_importance_badge_html(priority_task.get("importance"))}'
+                        f'<span><span class="meta-label">Priority</span>{score:.0f} / 100</span>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+                    if entry.get("reasons"):
+                        st.markdown(
+                            f'<p class="text-muted">{" · ".join(entry["reasons"])}</p>',
+                            unsafe_allow_html=True,
+                        )
+                    with st.expander("Why?"):
+                        breakdown = entry["breakdown"]
+                        for label, key in [
+                            ("Deadline", "deadline"),
+                            ("Importance", "importance"),
+                            ("Dependencies", "dependencies"),
+                            ("Effort", "effort"),
+                            ("Preferences", "preferences"),
+                        ]:
+                            st.progress(breakdown[key] / 100.0, text=f"{label} — {breakdown[key]:.0f}")
+        else:
+            st.info("No active tasks to prioritize yet. Create a task to see it ranked here.")
+
     with tab_categories:
-        st.subheader("Categories")
+        st.markdown(
+            """
+            <div class="section-title"><h2>Categories</h2></div>
+            <p class="section-subtitle">Group your tasks into meaningful buckets.</p>
+            """,
+            unsafe_allow_html=True,
+        )
         categories = load_categories()
         with st.form("create_category_form"):
+            st.markdown("##### New category")
             name = st.text_input("Category name")
-            submitted = st.form_submit_button("Create category")
+            submitted = st.form_submit_button("Create category", type="primary")
             if submitted:
                 if not name:
                     st.error("Category name is required")
@@ -620,17 +868,29 @@ if st.session_state.get("access_token"):
                         st.error(str(exc))
 
         if categories:
-            st.dataframe(pd.DataFrame(categories), use_container_width=True)
+            st.markdown("##### Your categories")
+            st.dataframe(pd.DataFrame(categories), use_container_width=True, hide_index=True)
         else:
-            st.info("No categories yet.")
+            st.info("No categories yet. Create your first one above.")
 
     with tab_preferences:
-        st.subheader("Preferences")
+        st.markdown(
+            """
+            <div class="section-title"><h2>Preferences</h2></div>
+            <p class="section-subtitle">Fine-tune how the assistant should work for you.</p>
+            """,
+            unsafe_allow_html=True,
+        )
         preferences = load_preferences()
+        st.caption(
+            "Tip: set key **preferred_tags** or **preferred_categories** (comma-separated values) "
+            "to influence the Priorities ranking."
+        )
         with st.form("create_preference_form"):
+            st.markdown("##### New preference")
             key = st.text_input("Preference key")
             value = st.text_input("Preference value")
-            submitted = st.form_submit_button("Save preference")
+            submitted = st.form_submit_button("Save preference", type="primary")
             if submitted:
                 if not key or not value:
                     st.error("Both fields are required")
@@ -643,8 +903,9 @@ if st.session_state.get("access_token"):
                         st.error(str(exc))
 
         if preferences:
-            st.dataframe(pd.DataFrame(preferences), use_container_width=True)
+            st.markdown("##### Your preferences")
+            st.dataframe(pd.DataFrame(preferences), use_container_width=True, hide_index=True)
         else:
-            st.info("No preferences yet.")
+            st.info("No preferences yet. Save your first one above.")
 else:
     st.info("Log in or create an account to start managing your productivity data.")

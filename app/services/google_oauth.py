@@ -23,6 +23,16 @@ def _google_client_secret() -> str | None:
     return os.getenv("GOOGLE_CLIENT_SECRET")
 
 
+def is_google_oauth_configured() -> bool:
+    """True when exchange_code_for_tokens() can actually complete - either
+    dry-run mode is enabled, or real client credentials are set. This is
+    the same condition exchange_code_for_tokens() enforces below; exposed
+    here so callers (e.g. the callback route) can fail fast on a missing
+    configuration before doing unrelated work such as validating a state
+    token."""
+    return _dry_run_enabled() or bool(_google_client_id() and _google_client_secret())
+
+
 def build_authorization_url(user_id: int) -> str:
     logger.info("Building Google authorization URL for user_id=%s", user_id)
     

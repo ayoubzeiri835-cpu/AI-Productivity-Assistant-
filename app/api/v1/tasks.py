@@ -2,17 +2,30 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.agents.planner import PlannerAgent
+from app.agents.base import AgentContext
 from app.core.dependencies import get_current_user
 from app.crud.task import create_task, get_tasks_for_user, update_task, delete_task
 from app.database import get_db
+from app.infrastructure.ai.errors import AIError
+from app.infrastructure.ai.factory import get_ai_provider
 from app.models.task import Task
 from app.models.user import User
+from app.schemas.planner import PlannerRequest, PlannerResult
+from app.schemas.productivity_scheduling import ProductivitySchedulingResult, ScheduleRequest
 from app.schemas.task import TaskCreate, TaskRead, TaskUpdate
 from app.services.google_calendar import create_calendar_event, update_event, delete_event
+from app.services.productivity_scheduler import ProductivityScheduler
+from app.services.scheduling_engine import EarliestDeadlineFirstStrategy, WeightedPriorityStrategy
 from datetime import timedelta, timezone
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+_STRATEGIES = {
+    "weighted_priority": WeightedPriorityStrategy,
+    "earliest_deadline_first": EarliestDeadlineFirstStrategy,
+}
 
 
 @router.post("/", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
@@ -148,3 +161,59 @@ def delete_existing_task(task_id: int, db: Session = Depends(get_db), current_us
 
     logger.info("Task deleted successfully task_id=%s", task_id)
     return None
+
+
+@router.post("/schedule", response_model=ProductivitySchedulingResult)
+def schedule_tasks(
+    request: ScheduleRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ProductivitySchedulingResult:
+    """Runs Priority Engine -> Scheduling Engine -> Conflict Detection ->
+    Calendar Service for the current user's tasks. Never trusts a
+    client-provided owner - scoping comes entirely from current_user."""
+    logger.info("Schedule request received for user=%s", current_user.email)
+
+    strategy_cls = None
+    if request.strategy is not None:
+        strategy_cls = _STRATEGIES.get(request.strategy)
+        if strategy_cls is None:
+            raise HTTPException(status_code=400, detail=f"Unknown strategy: {request.strategy}")
+
+    try:
+        result = ProductivityScheduler().schedule_for_user(
+            db,
+            current_user,
+            request.context,
+            task_ids=request.task_ids,
+            strategy=strategy_cls() if strategy_cls else None,
+        )
+    except Exception:
+        logger.exception("Failed to schedule tasks for user=%s", current_user.email)
+        raise HTTPException(status_code=500, detail="Failed to schedule tasks") from None
+
+    logger.info(
+        "Scheduling completed for user=%s: %s scheduled, %s unscheduled",
+        current_user.email,
+        len(result.scheduled_task_ids),
+        len(result.unscheduled_task_ids),
+    )
+    return result
+
+
+@router.post("/plan", response_model=PlannerResult)
+def plan_tasks(
+    request: PlannerRequest,
+    current_user: User = Depends(get_current_user),
+    provider=Depends(get_ai_provider),
+) -> PlannerResult:
+    """Runs the Planner Agent to turn a goal into a task proposal. This is
+    a proposal only - nothing is persisted here. Creating the tasks from
+    the returned plan happens through the normal task-creation path."""
+    logger.info("Plan request received for user=%s", current_user.email)
+    try:
+        agent = PlannerAgent(provider=provider)
+        return agent.run(request, AgentContext(user_id=current_user.id))
+    except AIError as exc:
+        logger.warning("Planner agent failed for user=%s: %s", current_user.email, exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc

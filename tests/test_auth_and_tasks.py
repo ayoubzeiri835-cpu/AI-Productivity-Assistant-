@@ -27,6 +27,8 @@ def load_app(monkeypatch, db_path: Path):
         "app.api.v1.preferences",
         "app.api.v1.tags",
         "app.api.v1.categories",
+        "app.api.v1.priorities",
+        "app.api.v1.conversation",
         "app.api.v1",
         "app.main",
     ]:
@@ -1013,3 +1015,377 @@ def test_user_cannot_update_or_delete_another_users_category(monkeypatch, tmp_pa
 
     listing_a = client.get("/api/v1/categories/", headers=headers_a).json()
     assert listing_a[0]["name"] == "Work"
+
+
+def test_priorities_endpoint_ranks_active_tasks_and_excludes_completed(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    client = load_app(monkeypatch, tmp_path / "test_priorities_ranking.db")
+    headers = _register_and_login(client, "priorities@example.com")
+
+    soon = (datetime.now(timezone.utc) + timedelta(hours=5)).isoformat()
+    far = (datetime.now(timezone.utc) + timedelta(days=60)).isoformat()
+
+    urgent = client.post(
+        "/api/v1/tasks/",
+        headers=headers,
+        json={"title": "Urgent critical", "deadline": soon, "importance": "CRITICAL", "duration_minutes": 15},
+    ).json()
+    client.post(
+        "/api/v1/tasks/",
+        headers=headers,
+        json={"title": "Low priority far", "deadline": far, "importance": "LOW", "duration_minutes": 240},
+    )
+    client.post("/api/v1/tasks/", headers=headers, json={"title": "Done already", "status": "COMPLETED"})
+
+    response = client.get("/api/v1/priorities/", headers=headers)
+
+    assert response.status_code == 200, response.text
+    results = response.json()
+    assert len(results) == 2  # the COMPLETED task must not be ranked
+    assert results[0]["task_id"] == urgent["id"]
+    assert results[0]["score"] > results[1]["score"]
+    assert "breakdown" in results[0]
+    assert set(results[0]["breakdown"].keys()) == {"deadline", "importance", "effort", "dependencies", "preferences"}
+    assert "Critical importance" in results[0]["reasons"]
+
+
+def test_priorities_endpoint_is_scoped_to_the_current_user(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_priorities_isolation.db")
+    headers_a = _register_and_login(client, "priorities-a@example.com")
+    headers_b = _register_and_login(client, "priorities-b@example.com")
+
+    client.post("/api/v1/tasks/", headers=headers_a, json={"title": "A's task"})
+    client.post("/api/v1/tasks/", headers=headers_b, json={"title": "B's task"})
+
+    results_a = client.get("/api/v1/priorities/", headers=headers_a).json()
+    assert len(results_a) == 1
+
+    task_a = client.get("/api/v1/tasks/", headers=headers_a).json()[0]
+    assert results_a[0]["task_id"] == task_a["id"]
+
+
+def test_priorities_endpoint_requires_authentication(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_priorities_auth.db")
+
+    response = client.get("/api/v1/priorities/")
+
+    assert response.status_code == 401
+
+
+def test_priorities_endpoint_does_not_mutate_tasks(monkeypatch, tmp_path):
+    """The engine is documented as read-only: calling the endpoint must not
+    change task status, order, or any other stored field."""
+    client = load_app(monkeypatch, tmp_path / "test_priorities_readonly.db")
+    headers = _register_and_login(client, "priorities-readonly@example.com")
+
+    created = client.post("/api/v1/tasks/", headers=headers, json={"title": "Untouched"}).json()
+
+    client.get("/api/v1/priorities/", headers=headers)
+    client.get("/api/v1/priorities/", headers=headers)
+
+    after = client.get("/api/v1/tasks/", headers=headers).json()[0]
+    assert after == created
+
+
+def test_schedule_endpoint_happy_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("GOOGLE_CALENDAR_DRY_RUN", "true")
+    client = load_app(monkeypatch, tmp_path / "test_schedule_happy.db")
+    headers = _register_and_login(client, "schedule-happy@example.com")
+
+    task = client.post("/api/v1/tasks/", headers=headers, json={"title": "Write report", "duration_minutes": 60}).json()
+
+    request = {
+        "context": {
+            "start_date": "2026-06-15",
+            "end_date": "2026-06-15",
+            "working_hours_start": "09:00:00",
+            "working_hours_end": "17:00:00",
+        }
+    }
+    response = client.post("/api/v1/tasks/schedule", headers=headers, json=request)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scheduled_task_ids"] == [task["id"]]
+    assert body["unscheduled_task_ids"] == []
+    assert body["conflicts"] == []
+    assert len(body["priority_results"]) == 1
+
+    updated_task = client.get("/api/v1/tasks/", headers=headers).json()[0]
+    assert updated_task["start_datetime"] is not None
+
+
+def test_schedule_endpoint_requires_authentication(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_schedule_auth.db")
+
+    response = client.post(
+        "/api/v1/tasks/schedule",
+        json={
+            "context": {
+                "start_date": "2026-06-15",
+                "end_date": "2026-06-15",
+                "working_hours_start": "09:00:00",
+                "working_hours_end": "17:00:00",
+            }
+        },
+    )
+
+    assert response.status_code == 401
+
+
+def test_schedule_endpoint_unknown_strategy_returns_400(monkeypatch, tmp_path):
+    monkeypatch.setenv("GOOGLE_CALENDAR_DRY_RUN", "true")
+    client = load_app(monkeypatch, tmp_path / "test_schedule_bad_strategy.db")
+    headers = _register_and_login(client, "schedule-strategy@example.com")
+
+    response = client.post(
+        "/api/v1/tasks/schedule",
+        headers=headers,
+        json={
+            "context": {
+                "start_date": "2026-06-15",
+                "end_date": "2026-06-15",
+                "working_hours_start": "09:00:00",
+                "working_hours_end": "17:00:00",
+            },
+            "strategy": "not_a_real_strategy",
+        },
+    )
+
+    assert response.status_code == 400
+
+
+def test_schedule_endpoint_scopes_task_ids_to_current_user(monkeypatch, tmp_path):
+    monkeypatch.setenv("GOOGLE_CALENDAR_DRY_RUN", "true")
+    client = load_app(monkeypatch, tmp_path / "test_schedule_isolation.db")
+    headers_a = _register_and_login(client, "schedule-a@example.com")
+    headers_b = _register_and_login(client, "schedule-b@example.com")
+
+    task_b = client.post("/api/v1/tasks/", headers=headers_b, json={"title": "B's task", "duration_minutes": 60}).json()
+
+    request = {
+        "context": {
+            "start_date": "2026-06-15",
+            "end_date": "2026-06-15",
+            "working_hours_start": "09:00:00",
+            "working_hours_end": "17:00:00",
+        },
+        "task_ids": [task_b["id"]],
+    }
+    response = client.post("/api/v1/tasks/schedule", headers=headers_a, json=request)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scheduled_task_ids"] == []
+    assert body["priority_results"] == []
+
+    # User B's task must remain untouched by user A's scheduling request.
+    task_b_after = client.get("/api/v1/tasks/", headers=headers_b).json()[0]
+    assert task_b_after["start_datetime"] is None
+
+
+def test_plan_endpoint_happy_path(monkeypatch, tmp_path):
+    from app.infrastructure.ai.factory import get_ai_provider
+    from app.infrastructure.ai.fake_provider import FakeAIProvider
+
+    client = load_app(monkeypatch, tmp_path / "test_plan_happy.db")
+    headers = _register_and_login(client, "plan-happy@example.com")
+
+    fake_provider = FakeAIProvider(
+        structured_response={"tasks": [{"title": "Outline presentation", "duration_minutes": 30}]}
+    )
+    client.app.dependency_overrides[get_ai_provider] = lambda: fake_provider
+    try:
+        response = client.post(
+            "/api/v1/tasks/plan", headers=headers, json={"goal": "Prepare my presentation for Monday"}
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["tasks"] == [
+        {
+            "title": "Outline presentation",
+            "description": None,
+            "deadline": None,
+            "duration_minutes": 30,
+            "category_id": None,
+            "importance": None,
+            "depends_on_index": [],
+        }
+    ]
+
+    # Proposal only - nothing was persisted.
+    assert client.get("/api/v1/tasks/", headers=headers).json() == []
+
+
+def test_plan_endpoint_requires_authentication(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_plan_auth.db")
+
+    response = client.post("/api/v1/tasks/plan", json={"goal": "Prepare my presentation"})
+
+    assert response.status_code == 401
+
+
+def test_plan_endpoint_surfaces_ai_failure_as_502(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_plan_failure.db")
+    headers = _register_and_login(client, "plan-failure@example.com")
+
+    # Default AI_PROVIDER is "fake" with no configured response, so the
+    # planner's structured-output call fails deterministically.
+    response = client.post("/api/v1/tasks/plan", headers=headers, json={"goal": "Prepare my presentation"})
+
+    assert response.status_code == 502
+
+
+def test_conversation_endpoint_happy_path_creates_a_task(monkeypatch, tmp_path):
+    from app.infrastructure.ai.factory import get_ai_provider
+    from app.infrastructure.ai.fake_provider import FakeAIProvider
+
+    client = load_app(monkeypatch, tmp_path / "test_conversation_happy.db")
+    headers = _register_and_login(client, "conversation-happy@example.com")
+
+    fake_provider = FakeAIProvider(
+        structured_response={
+            "intent": "CREATE_TASK",
+            "confidence": 0.9,
+            "parameters": {"title": "Write report", "duration_minutes": 60},
+        }
+    )
+    client.app.dependency_overrides[get_ai_provider] = lambda: fake_provider
+    try:
+        response = client.post(
+            "/api/v1/conversation/", headers=headers, json={"message": "add a task to write a report"}
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["intent"] == "CREATE_TASK"
+    assert body["action"] == "task_created"
+    assert "Write report" in body["response"]
+
+    tasks = client.get("/api/v1/tasks/", headers=headers).json()
+    assert [t["title"] for t in tasks] == ["Write report"]
+
+
+def test_conversation_endpoint_requires_authentication(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_conversation_auth.db")
+
+    response = client.post("/api/v1/conversation/", json={"message": "list my tasks"})
+
+    assert response.status_code == 401
+
+
+def test_conversation_endpoint_surfaces_ai_failure_as_502(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_conversation_failure.db")
+    headers = _register_and_login(client, "conversation-failure@example.com")
+
+    # Default AI_PROVIDER is "fake" with no configured response, so the
+    # classification call fails deterministically.
+    response = client.post("/api/v1/conversation/", headers=headers, json={"message": "list my tasks"})
+
+    assert response.status_code == 502
+
+
+def test_conversation_endpoint_get_recommendations_returns_recommendations(monkeypatch, tmp_path):
+    # TICKET-20: GET_RECOMMENDATIONS is now wired to the Recommendation
+    # Agent (it used to fall back to the router's "unavailable" response
+    # before that agent existed).
+    from app.infrastructure.ai.factory import get_ai_provider
+    from app.infrastructure.ai.fake_provider import FakeAIProvider
+
+    client = load_app(monkeypatch, tmp_path / "test_conversation_recommendations.db")
+    headers = _register_and_login(client, "conversation-recommendations@example.com")
+
+    fake_provider = FakeAIProvider(
+        structured_response={"intent": "GET_RECOMMENDATIONS", "confidence": 0.8, "parameters": {}}
+    )
+    client.app.dependency_overrides[get_ai_provider] = lambda: fake_provider
+    try:
+        response = client.post(
+            "/api/v1/conversation/", headers=headers, json={"message": "any advice for me?"}
+        )
+    finally:
+        client.app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["intent"] == "GET_RECOMMENDATIONS"
+    assert body["action"] == "recommended"
+    # No history exists yet, so the always-present, never-AI-touched trend
+    # note is guaranteed to show up honestly rather than a fabricated stat.
+    assert "not enough history" in body["response"].lower()
+
+
+def test_explain_priorities_endpoint_happy_path(monkeypatch, tmp_path):
+    from app.infrastructure.ai.factory import get_ai_provider
+    from app.infrastructure.ai.fake_provider import FakeAIProvider
+
+    client = load_app(monkeypatch, tmp_path / "test_explain_priorities_happy.db")
+    headers = _register_and_login(client, "explain-happy@example.com")
+    client.post(
+        "/api/v1/tasks/",
+        headers=headers,
+        json={"title": "Write report", "importance": "HIGH"},
+    )
+
+    fake_provider = FakeAIProvider(structured_response={"summary": "Write report is most important."})
+    client.app.dependency_overrides[get_ai_provider] = lambda: fake_provider
+    try:
+        response = client.post("/api/v1/priorities/explain", headers=headers, json={})
+    finally:
+        client.app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["explanation"] == "Write report is most important."
+    assert body["ranked_tasks"][0]["title"] == "Write report"
+    assert body["ranked_tasks"][0]["result"]["task_id"] == body["ranked_tasks"][0]["task_id"]
+
+
+def test_explain_priorities_endpoint_requires_authentication(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_explain_priorities_auth.db")
+
+    response = client.post("/api/v1/priorities/explain", json={})
+
+    assert response.status_code == 401
+
+
+def test_explain_priorities_endpoint_falls_back_when_ai_is_unconfigured(monkeypatch, tmp_path):
+    client = load_app(monkeypatch, tmp_path / "test_explain_priorities_fallback.db")
+    headers = _register_and_login(client, "explain-fallback@example.com")
+    client.post("/api/v1/tasks/", headers=headers, json={"title": "Write report", "importance": "HIGH"})
+
+    # Default AI_PROVIDER is "fake" with no configured response - the agent
+    # must fall back to a deterministic explanation rather than failing
+    # the whole request with a 502.
+    response = client.post("/api/v1/priorities/explain", headers=headers, json={})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert "Write report" in body["explanation"]
+
+
+def test_explain_priorities_endpoint_never_leaks_another_users_tasks(monkeypatch, tmp_path):
+    from app.infrastructure.ai.factory import get_ai_provider
+    from app.infrastructure.ai.fake_provider import FakeAIProvider
+
+    client = load_app(monkeypatch, tmp_path / "test_explain_priorities_isolation.db")
+    headers_a = _register_and_login(client, "explain-a@example.com")
+    headers_b = _register_and_login(client, "explain-b@example.com")
+    client.post("/api/v1/tasks/", headers=headers_b, json={"title": "B's secret task"})
+
+    fake_provider = FakeAIProvider(structured_response={"summary": "You have no tasks to prioritize yet."})
+    client.app.dependency_overrides[get_ai_provider] = lambda: fake_provider
+    try:
+        response = client.post("/api/v1/priorities/explain", headers=headers_a, json={})
+    finally:
+        client.app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ranked_tasks"] == []

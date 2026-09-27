@@ -1,0 +1,365 @@
+/* =========================================================================
+   AI Productivity Assistant — design system
+   Purely presentational. Targets Streamlit's documented data-testid hooks
+   only (never the auto-generated .css-xxxxx class names, which are
+   unstable across builds).
+   ========================================================================= */
+
+:root {
+  --color-bg: #F6F7FB;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #FAFAFC;
+  --color-border: #E5E7EB;
+  --color-border-strong: #D1D5DB;
+  --color-input-bg: #F1F2F6;
+  --color-input-bg-focus: #FFFFFF;
+
+  --color-text: #111827;
+  --color-text-secondary: #6B7280;
+  --color-text-muted: #9CA3AF;
+
+  --color-primary: #4F46E5;
+  --color-primary-hover: #4338CA;
+  --color-primary-soft: #EEF2FF;
+
+  --color-success: #059669;
+  --color-success-soft: #ECFDF5;
+  --color-warning: #D97706;
+  --color-warning-soft: #FFFBEB;
+  --color-error: #DC2626;
+  --color-error-soft: #FEF2F2;
+  --color-info: #0284C7;
+  --color-info-soft: #F0F9FF;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --shadow-xs: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-sm: 0 1px 3px rgba(17, 24, 39, 0.06), 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-md: 0 4px 12px rgba(17, 24, 39, 0.06);
+}
+
+/* ---------- App shell ---------------------------------------------- */
+
+.stApp {
+  background: var(--color-bg);
+}
+
+[data-testid="stAppViewContainer"] .block-container {
+  max-width: 1180px;
+  padding-top: 2rem;
+  padding-bottom: 3rem;
+}
+
+/* ---------- Typography ----------------------------------------------- */
+
+[data-testid="stAppViewContainer"] h1 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--color-text);
+  margin-bottom: 0.15rem;
+}
+
+[data-testid="stAppViewContainer"] h2 {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--color-text);
+}
+
+[data-testid="stAppViewContainer"] h3 {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+[data-testid="stCaptionContainer"] {
+  color: var(--color-text-secondary);
+}
+
+/* App title block (title + caption) */
+.app-header {
+  margin-bottom: 1.75rem;
+}
+
+.app-header .app-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  padding: 0.22rem 0.65rem;
+  border-radius: 999px;
+  margin-bottom: 0.6rem;
+}
+
+/* ---------- Sidebar ---------------------------------------------------- */
+
+[data-testid="stSidebar"] {
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+}
+
+[data-testid="stSidebar"] .block-container {
+  padding-top: 1.75rem;
+}
+
+[data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-muted);
+  margin-top: 1.4rem;
+  margin-bottom: 0.5rem;
+}
+
+[data-testid="stSidebar"] h2:first-of-type {
+  margin-top: 0;
+}
+
+/* ---------- Buttons ------------------------------------------------ */
+
+[data-testid="stButton"] button,
+[data-testid="stFormSubmitButton"] button {
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  padding: 0.5rem 1.1rem;
+  border: 1px solid var(--color-border-strong);
+  transition: background-color 120ms ease, border-color 120ms ease, transform 60ms ease;
+}
+
+[data-testid="stButton"] button:hover,
+[data-testid="stFormSubmitButton"] button:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+[data-testid="stButton"] button:active,
+[data-testid="stFormSubmitButton"] button:active {
+  transform: translateY(1px);
+}
+
+[data-testid="stButton"] button[kind="primary"],
+[data-testid="stFormSubmitButton"] button[kind="primary"] {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+[data-testid="stButton"] button[kind="primary"]:hover,
+[data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+  color: #FFFFFF;
+}
+
+/* ---------- Forms & inputs ------------------------------------------ */
+
+[data-testid="stForm"] {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem 1.5rem 1.1rem 1.5rem;
+  box-shadow: var(--shadow-sm);
+}
+
+[data-testid="stTextInput"] input,
+[data-testid="stTextArea"] textarea,
+[data-testid="stNumberInput"] input,
+[data-testid="stDateInput"] input,
+[data-testid="stTimeInput"] input {
+  border-radius: var(--radius-sm) !important;
+  border-color: var(--color-border-strong) !important;
+  background-color: var(--color-input-bg) !important;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+[data-testid="stTextInput"] input:focus,
+[data-testid="stTextArea"] textarea:focus,
+[data-testid="stNumberInput"] input:focus,
+[data-testid="stDateInput"] input:focus,
+[data-testid="stTimeInput"] input:focus {
+  background-color: var(--color-input-bg-focus) !important;
+  border-color: var(--color-primary) !important;
+  box-shadow: 0 0 0 3px var(--color-primary-soft) !important;
+}
+
+[data-testid="stSelectbox"] > div > div,
+[data-testid="stMultiSelect"] > div > div {
+  border-radius: var(--radius-sm) !important;
+  background-color: var(--color-input-bg) !important;
+  border-color: var(--color-border-strong) !important;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+[data-testid="stSelectbox"] > div > div:focus-within,
+[data-testid="stMultiSelect"] > div > div:focus-within {
+  background-color: var(--color-input-bg-focus) !important;
+  border-color: var(--color-primary) !important;
+  box-shadow: 0 0 0 3px var(--color-primary-soft) !important;
+}
+
+[data-testid="stMultiSelect"] span[data-baseweb="tag"] {
+  background-color: var(--color-primary) !important;
+}
+
+[data-testid="stWidgetLabel"] p {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--color-text);
+}
+
+/* ---------- Tabs ------------------------------------------------------- */
+
+[data-testid="stTabs"] [data-baseweb="tab-list"] {
+  gap: 1.75rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+[data-testid="stTabs"] [data-baseweb="tab"] {
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  padding-left: 0.1rem;
+  padding-right: 0.1rem;
+}
+
+[data-testid="stTabs"] [aria-selected="true"] {
+  color: var(--color-primary);
+}
+
+/* ---------- Alerts / messages ------------------------------------------ */
+
+[data-testid="stAlert"] {
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+
+[data-testid="stAlertContentSuccess"] { color: #065F46; }
+[data-testid="stAlertContentError"] { color: #991B1B; }
+[data-testid="stAlertContentWarning"] { color: #92400E; }
+[data-testid="stAlertContentInfo"] { color: #075985; }
+
+/* ---------- DataFrame / tables ------------------------------------------ */
+
+[data-testid="stDataFrame"] {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-xs);
+}
+
+/* ---------- Bordered containers used as cards ------------------------- */
+
+[data-testid="stVerticalBlockBorderWrapper"] {
+  border-radius: var(--radius-lg) !important;
+  box-shadow: var(--shadow-xs);
+  border-color: var(--color-border) !important;
+  background: var(--color-surface);
+}
+
+.task-card-title {
+  font-size: 1.02rem;
+  font-weight: 650;
+  color: var(--color-text);
+  margin-bottom: 0.15rem;
+}
+
+.task-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  font-size: 0.83rem;
+  color: var(--color-text-secondary);
+  margin-bottom: 0.55rem;
+}
+
+.task-card-meta span.meta-label {
+  color: var(--color-text-muted);
+  margin-right: 0.2rem;
+}
+
+/* ---------- Badges & pills --------------------------------------------- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.badge-todo { background: #EEF2FF; color: #4338CA; }
+.badge-in_progress { background: #FFFBEB; color: #B45309; }
+.badge-paused { background: #F3F4F6; color: #4B5563; }
+.badge-completed { background: var(--color-success-soft); color: var(--color-success); }
+.badge-cancelled { background: var(--color-error-soft); color: var(--color-error); }
+
+.badge-low { background: #F3F4F6; color: #4B5563; }
+.badge-medium { background: #F0F9FF; color: #0369A1; }
+.badge-high { background: #FFFBEB; color: #B45309; }
+.badge-critical { background: var(--color-error-soft); color: var(--color-error); }
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.76rem;
+  font-weight: 500;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  margin: 0.1rem 0.3rem 0.1rem 0;
+}
+
+.text-muted {
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+}
+
+/* ---------- Section helper --------------------------------------------- */
+
+.section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 0.25rem;
+  margin-bottom: 0.9rem;
+}
+
+.section-title h2 {
+  margin: 0;
+}
+
+.section-subtitle {
+  color: var(--color-text-secondary);
+  font-size: 0.92rem;
+  margin-top: -0.6rem;
+  margin-bottom: 1.25rem;
+}
+
+hr {
+  border-color: var(--color-border);
+}
+
+/* ---------- Responsive tweaks ------------------------------------------ */
+
+@media (max-width: 900px) {
+  [data-testid="stAppViewContainer"] .block-container {
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+
+  [data-testid="stForm"] {
+    padding: 1.1rem;
+  }
+}
